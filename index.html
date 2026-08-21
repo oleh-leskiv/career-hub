@@ -1,0 +1,391 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Career Hub — брендування перегородки</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { background: #faf9f5; display: flex; align-items: center; justify-content: center; min-height: 100vh; font-family: -apple-system, BlinkMacSystemFont, sans-serif; }
+    #__bundler_loading { position: fixed; bottom: 20px; right: 20px; font: 13px/1.4 -apple-system, BlinkMacSystemFont, sans-serif; color: #666; background: #fff; padding: 8px 14px; border-radius: 8px; box-shadow: 0 1px 4px rgba(0,0,0,0.12); z-index: 10000; }
+    #__bundler_thumbnail { position: fixed; inset: 0; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; background: #faf9f5; z-index: 9999; }
+    #__bundler_thumbnail svg { width: 100%; height: 100%; object-fit: contain; }
+    #__bundler_placeholder { color: #999; font-size: 14px; }
+  </style>
+  <noscript>
+    <style>#__bundler_loading { display: none; }</style>
+    <div style="position:fixed;bottom:12px;left:12px;font:13px/1.4 -apple-system,BlinkMacSystemFont,sans-serif;color:#999;background:rgba(255,255,255,0.9);padding:6px 12px;border-radius:6px;box-shadow:0 1px 4px rgba(0,0,0,0.08);z-index:10000;">
+      This page requires JavaScript to display.
+    </div>
+  </noscript>
+</head>
+<body>
+  <div id="__bundler_thumbnail">
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+    <rect width="100" height="100" fill="#1e2a42"></rect>
+    <rect x="30" y="30" width="40" height="40" fill="none" stroke="#f1f0ec" stroke-width="3"></rect>
+    <path d="M30 45h40M50 30v40" stroke="#a2222e" stroke-width="3"></path>
+  </svg>
+</div>
+  <div id="__bundler_loading">Unpacking...</div>
+
+  <script>
+    
+document.addEventListener('DOMContentLoaded', async function() {
+  const loading = document.getElementById('__bundler_loading');
+  function setStatus(msg) { if (loading) loading.textContent = msg; }
+
+  const FONT_MIME = /^(font[/]|application[/](x-)?font-|application[/]vnd\.ms-fontobject)/i;
+  const MIME_TOKEN = /^[\w.+-]+[/][\w.+-]+$/;
+  function toBase64(bytes) {
+    let bin = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) {
+      bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    }
+    return btoa(bin);
+  }
+
+  // Error sink persists across replaceWith since it's on window, not the DOM.
+  window.addEventListener('error', function(e) {
+    // Failed resource loads (CSP-blocked links, scripts, images) fire plain
+    // events at the element — warn only; real JS errors carry message/error.
+    if (!e.message && !e.error && e.target && e.target !== window) {
+      console.warn('[bundle] resource failed to load:',
+        e.target.tagName, String(e.target.src || e.target.href || ''));
+      return;
+    }
+    var p = document.body || document.documentElement;
+    var d = document.getElementById('__bundler_err') || p.appendChild(document.createElement('div'));
+    d.id = '__bundler_err';
+    d.style.cssText = 'position:fixed;bottom:12px;left:12px;right:12px;font:12px/1.4 ui-monospace,monospace;background:#2a1215;color:#ff8a80;padding:10px 14px;border-radius:8px;border:1px solid #5c2b2e;z-index:99999;white-space:pre-wrap;max-height:40vh;overflow:auto';
+    d.textContent = (d.textContent ? d.textContent + String.fromCharCode(10) : '') +
+      '[bundle] ' + (e.message || e.type) +
+      (e.filename ? ' (' + e.filename.slice(0, 60) + ':' + e.lineno + ')' : '');
+  }, true);
+
+  try {
+    const manifestEl = document.querySelector('script[type="__bundler/manifest"]');
+    const templateEl = document.querySelector('script[type="__bundler/template"]');
+    if (!manifestEl || !templateEl) {
+      setStatus('Error: missing bundle data');
+      console.error('[bundler] Missing script tags — manifestEl:', !!manifestEl, 'templateEl:', !!templateEl);
+      return;
+    }
+
+    const manifest = JSON.parse(manifestEl.textContent);
+    let template = JSON.parse(templateEl.textContent);
+
+    // Nested page bundles (iframe targets). Each ships ONCE, in the ROOT
+    // document's manifest; frame srcs carry an about:blank#<uuid> marker
+    // instead of a substitutable uuid. Every document mints the blobs for
+    // its OWN frames — from local text at the root, or text obtained from
+    // its DIRECT parent over the relay protocol below — so each frame
+    // navigation stays same-origin with its initiator and a deduped page
+    // loads at any depth on any host, including a file:// download's
+    // opaque origins (where a blob minted by one document cannot be
+    // navigated to by another).
+    const pageOrderEl = document.querySelector('script[type="__bundler/page_order"]');
+    const pageOrder = pageOrderEl ? JSON.parse(pageOrderEl.textContent) : [];
+    const pageSet = new Set(pageOrder);
+    const pageTexts = {};
+
+    // ── Nested-page text protocol (parent-chain relay) ──
+    // Page bundles ship once, in the ROOT document's manifest. Every
+    // document mints the blobs for its OWN frames, obtaining page text
+    // through a strict parent-chain relay: a document only ever SENDS to
+    // its direct parent (which, for every document the publisher's own
+    // runtime minted, is another publisher document) and only ACCEPTS
+    // text from that direct parent; requests from below are honored only
+    // for the document's own child frames, and the ROOT never sends
+    // upward at all. That last rule is load-bearing: the artifact host's
+    // frame-ancestors allows claude.ai (and friends) to frame an
+    // artifact, so window.top can be a FOREIGN document — a top-addressed
+    // protocol would hand page uuids to that ancestor and accept forged
+    // "page text" from it, minting attacker HTML as an artifact-origin
+    // blob document. The chain never touches the ancestor: requests stop
+    // at the root, replies are origin-addressed per hop (never '*' when
+    // an origin exists), and both directions are origin-gated (on https
+    // a foreign sender's origin can never equal this document's; in
+    // opaque contexts — file:// — everything serializes as 'null', where
+    // an embedded EXTERNAL frame still fails the gate by carrying its
+    // own real origin, and a sandboxed child of such a frame is excluded
+    // by the own-child-frames check plus uuid unguessability). Shape is
+    // deny-by-default: one request form, one reply form, no error
+    // replies.
+    // window.origin is the SERIALIZED SECURITY origin ('null' in opaque
+    // contexts such as a sandboxed preview iframe) — location.origin is
+    // computed from the URL and stays 'https://…' even when the document
+    // is sandboxed, which would misgate every opaque chain.
+    const OWN_TARGET = /^https?:[/][/]/.test(window.origin || '')
+      ? window.origin
+      : '*';
+    function trustedOrigin(e) {
+      if (e.origin === window.origin) return true; // https chains; opaque==opaque
+      // file:// trees: Chrome serializes the file document's origin as
+      // 'file://' while the blob: documents it mints serialize as 'null',
+      // so the two legitimate shapes can never string-match — accept the
+      // pair in both directions. https origins never serialize as either,
+      // and sender identity (own child frame / direct parent) is checked
+      // separately.
+      return (
+        (e.origin === 'null' &&
+          (window.origin === 'file://' ||
+            window.location.protocol === 'file:')) ||
+        (/^file:/.test(e.origin) && window.origin === 'null')
+      );
+    }
+    // Non-empty only in the root document (nested bundles ship an empty
+    // island), so it doubles as the root marker: the root answers from
+    // local text and treats a miss as authoritative — never relaying to
+    // its (possibly foreign) parent.
+    const isPageRoot = pageOrder.length > 0;
+    const blobUrls = {};
+    const resourceBlobs = {};
+    const UUID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+    const pendingFrames = {}; // uuid -> [{el, frag}] awaiting text for own frames
+    const pendingRelays = {}; // uuid -> [childWindow] awaiting text to pass down
+    function mountPage(el, frag, text) {
+      const pageBlob = new Blob([text], { type: 'text/html' });
+      const u = URL.createObjectURL(pageBlob);
+      resourceBlobs[u] = pageBlob;
+      el.src = u + frag;
+    }
+    function deliverPage(uuid, text) {
+      const frames = pendingFrames[uuid];
+      delete pendingFrames[uuid];
+      if (frames) for (const f of frames) mountPage(f.el, f.frag, text);
+      const relays = pendingRelays[uuid];
+      delete pendingRelays[uuid];
+      if (relays) {
+        for (const cw of relays) {
+          try { cw.postMessage({ __bundler_page: uuid, __bundler_text: text }, OWN_TARGET); } catch (err) { /* gone */ }
+        }
+      }
+    }
+    function ownFrameWindows() {
+      const out = [];
+      for (const f of Array.from(document.querySelectorAll('iframe'))) {
+        try { if (f.contentWindow) out.push(f.contentWindow); } catch (err) { /* detached */ }
+      }
+      return out;
+    }
+    window.addEventListener('message', function (e) {
+      const d = e.data;
+      if (!d || typeof d !== 'object' || !e.source) return;
+      // Origin gate first; the structural checks below (own-child-frames
+      // for requests, direct-parent + solicited-uuid for replies, the
+      // root's never-relay rule) are what hold in fully opaque chains
+      // where origin strings can't discriminate — a sandboxed root's
+      // FOREIGN wrapper still fails all three even though both serialize
+      // as real-vs-'null' rather than matching.
+      if (!trustedOrigin(e)) return;
+      if (typeof d.__bundler_need === 'string' && UUID_SHAPE.test(d.__bundler_need)) {
+        // Requests are honored only for this document's own child frames.
+        if (ownFrameWindows().indexOf(e.source) < 0) return;
+        const uuid = d.__bundler_need;
+        const text = pageTexts[uuid];
+        if (typeof text === 'string') {
+          try { e.source.postMessage({ __bundler_page: uuid, __bundler_text: text }, OWN_TARGET); } catch (err) { /* gone */ }
+          return;
+        }
+        if (isPageRoot || window.parent === window) return; // authoritative miss
+        const waiting = pendingRelays[uuid];
+        if (waiting) {
+          if (waiting.indexOf(e.source) < 0) waiting.push(e.source);
+          return;
+        }
+        // Never-answered uuids would otherwise accumulate forever under a
+        // request spray; past the cap (far above any real page count) new
+        // relays are dropped rather than remembered.
+        if (Object.keys(pendingRelays).length >= 128) return;
+        pendingRelays[uuid] = [e.source];
+        window.parent.postMessage({ __bundler_need: uuid }, OWN_TARGET);
+      } else if (
+        typeof d.__bundler_page === 'string' &&
+        UUID_SHAPE.test(d.__bundler_page) &&
+        typeof d.__bundler_text === 'string'
+      ) {
+        // The shape test is load-bearing beyond tidiness: the solicited
+        // check below uses the in operator, which matches prototype keys
+        // ('__proto__', 'constructor') — an unshaped key would reach
+        // deliverPage and throw, painting the error banner.
+        // Text is accepted only from the direct parent — the document
+        // that minted this one.
+        if (e.source !== window.parent || window.parent === window) return;
+        if (!(d.__bundler_page in pendingFrames) && !(d.__bundler_page in pendingRelays)) return;
+        deliverPage(d.__bundler_page, d.__bundler_text);
+      }
+    });
+
+    const uuids = Object.keys(manifest);
+    setStatus('Unpacking ' + uuids.length + ' assets...');
+
+    await Promise.all(uuids.map(async (uuid) => {
+      const entry = manifest[uuid];
+      try {
+        const binaryStr = atob(entry.data);
+        const bytes = new Uint8Array(binaryStr.length);
+        for (let i = 0; i < binaryStr.length; i++) bytes[i] = binaryStr.charCodeAt(i);
+
+        let finalBytes = bytes;
+        if (entry.compressed) {
+          if (typeof DecompressionStream !== 'undefined') {
+            const ds = new DecompressionStream('gzip');
+            const writer = ds.writable.getWriter();
+            const reader = ds.readable.getReader();
+            writer.write(bytes);
+            writer.close();
+            const chunks = [];
+            let totalLen = 0;
+            while (true) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              chunks.push(value);
+              totalLen += value.length;
+            }
+            finalBytes = new Uint8Array(totalLen);
+            let offset = 0;
+            for (const chunk of chunks) { finalBytes.set(chunk, offset); offset += chunk.length; }
+          } else {
+            console.warn('DecompressionStream not available, asset ' + uuid + ' may not render');
+          }
+        }
+
+        if (pageSet.has(uuid)) {
+          pageTexts[uuid] = new TextDecoder().decode(finalBytes);
+          return;
+        }
+        if (FONT_MIME.test(entry.mime) && MIME_TOKEN.test(entry.mime)) {
+          // Strict artifact hosts allow font-src data: but not blob:.
+          blobUrls[uuid] = 'data:' + entry.mime + ';base64,' +
+            (entry.compressed ? toBase64(finalBytes) : entry.data);
+        } else {
+          const blob = new Blob([finalBytes], { type: entry.mime });
+          blobUrls[uuid] = URL.createObjectURL(blob);
+          resourceBlobs[blobUrls[uuid]] = blob;
+        }
+      } catch (err) {
+        console.error('Failed to decode asset ' + uuid + ':', err);
+        const blob = new Blob([], { type: entry.mime });
+        blobUrls[uuid] = URL.createObjectURL(blob);
+        resourceBlobs[blobUrls[uuid]] = blob;
+      }
+    }));
+
+    const extResEl = document.querySelector('script[type="__bundler/ext_resources"]');
+    const extResources = extResEl ? JSON.parse(extResEl.textContent) : [];
+    const resourceMap = {};
+    for (const entry of extResources) {
+      if (blobUrls[entry.uuid]) resourceMap[entry.id] = blobUrls[entry.uuid];
+    }
+
+    // Artifact-host CSP (connect-src 'self') refuses fetch() of blob: URLs —
+    // consumers read these Blobs directly. Survives the swap like the error sink.
+    window.__resourceBlobs = resourceBlobs;
+
+    setStatus('Rendering...');
+    // Page uuids have no blob here — they ride inside about:blank#<uuid>
+    // frame markers the pass below resolves after the swap.
+    for (const uuid of uuids) {
+      if (pageSet.has(uuid)) continue;
+      template = template.split(uuid).join(blobUrls[uuid]);
+    }
+
+    // Strip integrity + crossorigin — blob URLs from a file:// document inherit
+    // a null origin, so crossorigin forces a CORS fetch that SRI then rejects.
+    // The manifest bytes are ours; SRI protects against CDN compromise, not this.
+    template = template.replace(/\s+integrity="[^"]*"/gi, '').replace(/\s+crossorigin="[^"]*"/gi, '');
+
+    const resourceScript = '<script>window.__resources = ' +
+      JSON.stringify(resourceMap).replace(/<\//g, '<\\/') +
+      ';</' + 'script>';
+    // Inject after <head> so the DOCTYPE stays first; prepending the script
+    // would push the parser into quirks mode. DOMParser always emits a <head>
+    // (synthesizing one if the source HTML omitted it) but may carry
+    // attributes through, so match the full opening tag. slice() rather than
+    // replace() keeps us clear of $-pattern substitution in resourceScript.
+    const headOpen = template.match(/<head[^>]*>/i);
+    if (headOpen) {
+      const i = headOpen.index + headOpen[0].length;
+      template = template.slice(0, i) + resourceScript + template.slice(i);
+    }
+
+    // Parse the template and swap the root element. Scripts inserted via
+    // DOMParser/replaceWith are inert per spec — re-create each with
+    // createElement so they execute, awaiting onload for src scripts to
+    // preserve ordering (React before ReactDOM before Babel before text/babel).
+    const doc = new DOMParser().parseFromString(template, 'text/html');
+    document.documentElement.replaceWith(doc.documentElement);
+
+    // Resolve page-frame markers: mint this document's own blob for each
+    // framed page — from local text when this is the root, otherwise by
+    // asking the direct parent over the relay protocol above. An
+    // unanswered request leaves the frame on about:blank, the same
+    // degraded state as a refused embed.
+    {
+      const MARKER = /^about:blank#([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(#.*)?$/;
+      const needed = [];
+      for (const el of Array.from(document.querySelectorAll('iframe'))) {
+        const m = MARKER.exec(el.getAttribute('src') || '');
+        if (!m) continue;
+        const text = pageTexts[m[1]];
+        if (typeof text === 'string') {
+          mountPage(el, m[2] || '', text);
+        } else if (window.parent !== window && !isPageRoot) {
+          const had = pendingFrames[m[1]];
+          (pendingFrames[m[1]] = had || []).push({ el: el, frag: m[2] || '' });
+          if (!had) needed.push(m[1]);
+        }
+      }
+      for (const uuid of needed) {
+        window.parent.postMessage({ __bundler_need: uuid }, OWN_TARGET);
+      }
+    }
+
+    const dead = Array.from(document.scripts);
+    for (const old of dead) {
+      const s = document.createElement('script');
+      for (const a of old.attributes) s.setAttribute(a.name, a.value);
+      s.textContent = old.textContent;
+      // text/babel scripts with a src: read and inline. transformScriptTags
+      // does XHR against the src, but blob:null/ from a file:// origin is
+      // silently dropped. Inlining makes it a plain inline babel script,
+      // which transformScriptTags handles unconditionally.
+      if ((s.type === 'text/babel' || s.type === 'text/jsx') && s.src) {
+        const pre = resourceBlobs[s.src.split('#')[0]];
+        s.textContent = pre ? await pre.text() : await (await fetch(s.src)).text();
+        s.removeAttribute('src');
+      }
+      const p = s.src ? new Promise(function(r) { s.onload = s.onerror = r; }) : null;
+      old.replaceWith(s);
+      if (p) await p;
+    }
+    // Babel standalone auto-transforms type=text/babel on DOMContentLoaded,
+    // which fired before we swapped the document. Trigger manually if present.
+    if (window.Babel && typeof window.Babel.transformScriptTags === 'function') {
+      window.Babel.transformScriptTags();
+    }
+  } catch (err) {
+    setStatus('Error unpacking: ' + err.message);
+    console.error('Bundle unpack error:', err);
+  }
+});
+
+  </script>
+
+  <script type="__bundler/manifest">
+{"2f9f47e7-a592-4502-8738-be6fc5d5a356":{"mime":"application/javascript","compressed":true,"data":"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"},"475a53c1-2c42-4455-a5ab-ea9a8cb829c5":{"mime":"text/javascript","compressed":true,"data":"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"}}
+  </script>
+
+  <script type="__bundler/ext_resources">
+[]
+  </script>
+
+  <script type="__bundler/page_order">
+[]
+  </script>
+
+  <script type="__bundler/template">
+"<!DOCTYPE html>\n<html lang=\"uk\"><head>\n<meta charset=\"utf-8\">\n<title>Career Hub — брендування перегородки<\u002Ftitle>\n<script type=\"importmap\">\n{\n  \"imports\": {\n    \"three\": \"https://unpkg.com/three@0.184.0/build/three.module.js\",\n    \"three/addons/controls/OrbitControls.js\": \"https://unpkg.com/three@0.184.0/examples/jsm/controls/OrbitControls.js\",\n    \"three/addons/exporters/OBJExporter.js\": \"https://unpkg.com/three@0.184.0/examples/jsm/exporters/OBJExporter.js\",\n    \"three/addons/exporters/GLTFExporter.js\": \"https://unpkg.com/three@0.184.0/examples/jsm/exporters/GLTFExporter.js\"\n  },\n  \"integrity\": {\n    \"https://unpkg.com/three@0.184.0/build/three.module.js\": \"sha384-8FCZ1eVO6it4+pbec2aDtnTrwjWXZLJRC+MAGCIPDgsYnUrl/E0A2YlF8ioMKI/J\",\n    \"https://unpkg.com/three@0.184.0/build/three.core.js\": \"sha384-dw2ooPewaEIrAgl6oFDBmmBWCE9oW9LxRGcfwZ0hLvEprzo202wXl7vCYHRlSnOT\",\n    \"https://unpkg.com/three@0.184.0/examples/jsm/controls/OrbitControls.js\": \"sha384-4rziNxOBZKQ69i+w+f89KJ55TCYquwchVbByQwmaOeIOXdOU2PLDn3kOfXHwIJC9\",\n    \"https://unpkg.com/three@0.184.0/examples/jsm/exporters/OBJExporter.js\": \"sha384-nbwtoZENJD3Vq+ACK0CuGQdPMuDWHkamC2KJD70EV5nfg6jQjfppKOea07YJN+N3\",\n    \"https://unpkg.com/three@0.184.0/examples/jsm/exporters/GLTFExporter.js\": \"sha384-VofkvpG6HERhFCYbsUOHeNXBCqID2nfqkQqnVzE1jc/oPcz+qJ13ADdXH08hE+cQ\"\n  }\n}\n<\u002Fscript>\n<style>\n  html,body{margin:0;min-height:100%;background:#e7e5e0;font:400 14px/1.5 Helvetica,Arial,sans-serif;color:#1e2a42}\n  main{max-width:1320px;margin:0 auto;padding:28px 20px 60px}\n  h1{font-size:20px;font-weight:700;margin:0 0 4px}\n  p.sub{margin:0 0 20px;color:#5a6472}\n  .frame{position:relative;width:100%;aspect-ratio:16/9;background:#111;overflow:hidden;border:1px solid #cfccc6;box-sizing:border-box}\n  three-d-stage{position:absolute;inset:0;display:block;width:100%;height:100%}\n  three-d-stage:not(:defined){visibility:hidden}\n  .row{display:flex;gap:10px;align-items:center;margin-top:14px;flex-wrap:wrap}\n  button{font:600 13px/1 Helvetica,Arial,sans-serif;padding:10px 16px;border:1px solid #1e2a42;background:#1e2a42;color:#fff;cursor:pointer}\n  button.ghost{background:transparent;color:#1e2a42}\n  a{color:#a2222e}\n  a:hover{color:#7d1a23}\n<\u002Fstyle>\n<\u002Fhead>\n\n<body>\n<main>\n  <h1>Брендування скляної перегородки<\u002Fh1>\n  <p class=\"sub\">Career Hub + герб ВПУ-20, матова плівка на склі. Кнопки нижче зберігають кадр як PNG 1920×1080.<\u002Fp>\n  <div class=\"frame\"><three-d-stage name=\"career-hub-branding\" background=\"#eceae5\"><\u002Fthree-d-stage><\u002Fdiv>\n  <div class=\"row\">\n    <button id=\"save\">Зберегти PNG (1920×1080)<\u002Fbutton>\n    <button class=\"ghost\" data-view=\"0\">Вид на перегородку<\u002Fbutton>\n    <button class=\"ghost\" data-view=\"1\">Крупно: напис і герб<\u002Fbutton>\n    <button class=\"ghost\" data-view=\"2\">Від входу<\u002Fbutton>\n  <\u002Fdiv>\n<\u002Fmain>\n<script src=\"475a53c1-2c42-4455-a5ab-ea9a8cb829c5\"><\u002Fscript>\n<script type=\"module\" src=\"2f9f47e7-a592-4502-8738-be6fc5d5a356\"><\u002Fscript>\n<script type=\"module\">\nconst stage = document.querySelector('three-d-stage');\nconst { THREE: T } = await stage.ready;\nconst VIEWS = [\n  { pos: [1.45, 1.62, 3.15], tgt: [1.6, 1.8, 0.55], fov: 42 },\n  { pos: [1.65, 1.9, 1.85], tgt: [1.6, 1.9, 0.55], fov: 34 },\n  { pos: [2.35, 1.65, 4.6], tgt: [0.4, 1.4, 0.4], fov: 50 },\n];\nfunction apply(v) {\n  stage._camera.fov = v.fov;\n  stage._camera.position.set(...v.pos);\n  stage._controls.target.set(...v.tgt);\n  stage._camera.updateProjectionMatrix();\n  stage._controls.update();\n}\nfor (let i = 0; i < 60 && !stage._object; i++) await new Promise(r => setTimeout(r, 100));\napply(VIEWS[0]);\ndocument.querySelectorAll('[data-view]').forEach(b => b.onclick = () => apply(VIEWS[+b.dataset.view]));\ndocument.getElementById('save').onclick = () => {\n  const r = stage._renderer, cam = stage._camera, el = r.domElement;\n  const w = el.width, h = el.height, dpr = r.getPixelRatio();\n  r.setPixelRatio(1); r.setSize(1920, 1080, false);\n  cam.aspect = 16 / 9; cam.updateProjectionMatrix();\n  r.render(stage._scene, cam);\n  el.toBlob(b => {\n    const u = URL.createObjectURL(b);\n    const a = document.createElement('a');\n    a.href = u; a.download = 'career-hub-partition.png'; a.click();\n    URL.revokeObjectURL(u);\n    r.setPixelRatio(dpr); r.setSize(w / dpr, h / dpr, false);\n    cam.aspect = (w / dpr) / (h / dpr); cam.updateProjectionMatrix();\n  }, 'image/png');\n};\n<\u002Fscript>\n\n\n<\u002Fbody><\u002Fhtml>"
+  </script>
+</body>
+</html>
